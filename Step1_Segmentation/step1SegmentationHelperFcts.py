@@ -30,14 +30,27 @@ def runCellposeSegmentation(filePath, userInputList, saveFolder):
             tmpFile = tmpHyperstack[userInputList.segmentationChannel,userInputList.cropStart:userInputList.cropEnd,:,:]
             tmpHyperstack = tmpHyperstack[:,userInputList.cropStart:userInputList.cropEnd,:,:]
             name = file.stem
-            adjustFolderName = saveFolder.joinpath("adjustedChannels")
+            adjustFolderName = saveFolder.joinpath("channelPositiveCrops")
             adjustFolderName.mkdir(exist_ok = True)
-            tiff.imwrite(adjustFolderName.joinpath(f"{name}_ch{userInputList.segmentationChannel}crop.tif"), tmpFile)
+            
             
             imageSaveFolder = saveFolder.joinpath(f"img_{name}")
             imageSaveFolder.mkdir(exist_ok = True)
             tmpHyperName = imageSaveFolder.joinpath(file.name)
             tiff.imwrite(tmpHyperName, tmpHyperstack)
+            tiff.imwrite(imageSaveFolder.joinpath(f"{name}_ch{userInputList.segmentationChannel}crop.tif"), tmpFile)
+
+            if userInputList.normalizeImages:
+                if userInputList.normalizationMethod == "5-95":
+                    tmpImgScaled = run5_95_normalization(tmpImg)
+                    imageSaveName = imageName.with_stem(imageName.stem + "_norm595")
+                    imsave(imageSaveFolder / imageSaveName, tmpImgScaled)
+                    tmpFile = tmpImgScaled
+                if userInputList.normalizationMethod == "asinh":
+                    tmpImgScaled = run_asinh_normalization(tmpImg)
+                    imageSaveName = imageName.with_stem(imageName.stem + "_normAsinh")
+                    imsave(imageSaveFolder / imageSaveName, tmpImgScaled)
+                    tmpFile = tmpImgScaled
 
             if userInputList.verboseMessages:
                 print(f"working on...{name}")
@@ -45,14 +58,14 @@ def runCellposeSegmentation(filePath, userInputList, saveFolder):
                 print(f"flow_threshold: {userInputList.flow_threshold}")
                 print(f"cellprob_threshold: {userInputList.cellprob_threshold}")
                 print(f"tile_norm_blocksize: {userInputList.tile_norm_blocksize}")
-                print(f"minSize: {userInputList.minSize}")
-                print(f"zAxis: {userInputList.zAxis}")
+                print(f"minSize: {userInputList.min_size}")
+                print(f"zAxis: {userInputList.z_axis}")
 
             flow_threshold = userInputList.flow_threshold
             cellprob_threshold = userInputList.cellprob_threshold
             tile_norm_blocksize = userInputList.tile_norm_blocksize
-            minSize = userInputList.minSize
-            zAxis = userInputList.zAxis
+            minSize = userInputList.min_size
+            zAxis = userInputList.z_axis
 
             masks, flows, styles = model.eval(tmpFile, batch_size=32, 
                                     flow_threshold=flow_threshold, cellprob_threshold=cellprob_threshold,
@@ -81,15 +94,28 @@ def runCellposeSegmentation(filePath, userInputList, saveFolder):
             for key,crop in maskDictionary.items():
                 saveName = maskFolderName.joinpath(f"{key}.tif")               
                 imsave(saveName, crop)
-            
-            csvFolderName = saveFolder.joinpath("dataframes")
-            csvFolderName.mkdir(exist_ok = True)
 
             ##now let's generate a bounding box image from the cellpose masks....
             boundingBoxImage = addBoundingBox(cellPoseMaskFile=masks, cropFolderLoc=cropFolderName, buffer=userInputList.buffer)
-            imsave(adjustFolderName.joinpath(f"{name}_boundingBox.tif"), boundingBoxImage)
+            imsave(imageSaveFolder.joinpath(f"{name}_boundingBox.tif"), boundingBoxImage)
             bar()
     
+
+def run5_95_normalization(image):
+    import numpy as np
+    low, high = np.percentile(image, (5, 95))
+    image_scaled = np.clip((image - low) / (high - low), 0, 1)
+    return image_scaled
+
+
+def run_asinh_normalization(image):
+    import numpy as np
+    low, high = np.percentile(image, (25, 98))
+    #clip the bottom 25 and the top 2 percentiles to reduce outlier influence, then apply asinh and rescale to [0,1]
+    image = np.clip(image, low, high)
+    image_asinh = np.arcsinh(image)
+    image_scaled = (image_asinh - np.min(image_asinh)) / (np.max(image_asinh) - np.min(image_asinh))
+    return image_scaled
 
 
 def cropOutCellsFromMask(maskImg, cellImg, buffer, imageName):

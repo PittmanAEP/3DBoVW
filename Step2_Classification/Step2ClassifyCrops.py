@@ -10,7 +10,7 @@ def parse_args():
     
     # Backward compatible: if omitted, we prompt like you do now
     p.add_argument(
-        "--imagepath",
+        "--image-path",
         nargs="?",
         type=Path,
         help="Folder containing input .tif files"
@@ -25,13 +25,13 @@ def parse_args():
     )
 
     p.add_argument(
-        "--testEnv",
+        "--test-env",
         action="store_true",
         help = "test packages in environment, run if you just made a new environment or added new packages and want to check they work before running the full pipeline"
     )
 
     p.add_argument(
-        "--generateCodebook",
+        "--generate-codebook",
         action="store_true",
         help = "Generate the codebook from the full (non-split) dataset"
     )
@@ -87,18 +87,25 @@ def main():
         )
         exit()
 
-    filePath = args.imagepath or Path(input("Where are your images located?\n"))
+    filePath = args.image_path or Path(input("Where are your images located?\n"))
     filePath = Path(filePath).expanduser()
 
-    if args.testEnv:
+    if args.test_env:
         genFct.testingImports()
     
-    if args.generateCodebook:
+    if args.generate_codebook:
+        cfg_json = args.user_inputs_json
+        if cfg_json is not None:
+            cfg_json = Path(cfg_json).expanduser()
+            print(f"Using user inputs from JSON: {cfg_json}")
+            if not cfg_json.is_file():
+                raise SystemExit(f"User inputs JSON not found: {cfg_json}")
         runFromSavePoint = False
-        userInputList, saveFolder, outputResults = genFct.getClassificationUserInputs(filePath, generateCodebook = True)
+
+        userInputList, saveFolder, outputResults = genFct.getClassificationUserInputs(filePath, generateCodebook = True, user_inputs_json=cfg_json)
         userInputList.splitSmallAndLarge = False
-        userInputList.codebookFile = False
-        userInputList.allImgCodebookFile = True
+        userInputList.dictionaryFile = False
+        userInputList.allImgDictionaryFile = True
         parameterFileLoc = genFct.save_user_inputs_json(userInputList, saveFolder / "user_inputs.json", include_help = True)
 
         genFct.generateCodebookAllFiles(filePath,userInputList,saveFolder,outputResults)        
@@ -119,9 +126,6 @@ def main():
             cfg_json = Path(cfg_json).expanduser()
             if not cfg_json.is_file():
                 raise SystemExit(f"User inputs JSON not found: {cfg_json}")
-        # userInputList, saveFolder = genf.getSegmentationUserInputs(
-        #     filePath, saveFolder, user_inputs_json=cfg_json
-        # )
         userInputList, saveFolder, outputResults = genFct.getClassificationUserInputs(filePath, user_inputs_json=cfg_json)
         parameterFileLoc = genFct.save_user_inputs_json(userInputList, saveFolder / "user_inputs_classification.json", include_help = True)
         chCellCropLocation, sampleNumber = genFct.compileChCellCrops(filePath,userInputList,saveFolder)
@@ -135,13 +139,11 @@ def main():
         sampleNumber = len(list(chCellCropLocation.glob("*.tif")))
         runFromSavePoint = True
 
-    if userInputList.removeSmallBadCrops:
-        genFct.removeBadSmallBlankCrops(chCellCropLocation, filePath, saveFolder, userInputList)
-
     if userInputList.splitSmallAndLarge:
         genFct.sortLargeAndSmallNuclei(chCellCropLocation, filePath, saveFolder, userInputList)
 
     outputResults, finalMetaDataPath = genFct.runSingleScaleClassificationSparse(userInputList,chCellCropLocation,saveFolder,filePath, sampleNumber, outputResults, runFromSavePoint)
+    genFct.save_classification_run_config(saveFolder, userInputList, outputResults)
 
     streamlitAppFolder = saveFolder.joinpath("StreamAppClass")
     streamlitAppFolder.mkdir(exist_ok = True)  

@@ -31,18 +31,18 @@ def HOG_3D_keypoints(imagePath, cellMaskFile, userInputList, keypointList):
     phiHistogramBins = userInputList.phiHistogramBins
     
     origImage = tf.imread(imagePath).astype(np.float64)
-    if userInputList.siftNormalization == "5-95":            
+    if userInputList.hogNormalization == "5-95":            
         low, high = np.percentile(origImage, (5, 95))
         tmpNormImage = np.clip((origImage - low) / (high - low), 0, 1)
         img = tmpNormImage
-    if userInputList.siftNormalization == "asinh":            
+    if userInputList.hogNormalization == "asinh":            
         #clip the bottom 25 and the top 2 percentiles to reduce outlier influence, then apply asinh and rescale to [0,1]
         low, high = np.percentile(origImage, (25, 98))
         image = np.clip(origImage, low, high)
         image_asinh = np.arcsinh(image)
         image_scaled = (image_asinh - np.min(image_asinh)) / (np.max(image_asinh) - np.min(image_asinh))
         img = image_scaled
-    if userInputList.siftNormalization == "none":
+    if userInputList.hogNormalization == "none":
         img = origImage
 
     if cellMaskFile == None:
@@ -52,14 +52,6 @@ def HOG_3D_keypoints(imagePath, cellMaskFile, userInputList, keypointList):
         origCellMask = imread(cellMaskFile)
         cellMask = np.copy(origCellMask)
         cellMask[cellMask > 0] = 1
-    # if extraErosion:
-    #     tmpErodedName = image.parent.joinpath(cellMaskName+"Extra.tif")
-    #     if not tmpErodedName.exists():
-    #         erodedCellMask = binary_erosion(cellMask, structure=np.ones((2,2,2))).astype(cellMask.dtype)            
-    #         imsave(tmpErodedName, erodedCellMask)
-    #     else:
-    #         erodedCellMask = imread(tmpErodedName)
-    #     cellMask = erodedCellMask
 
     if img.shape != cellMask.shape:
         print(f"image shape was {img.shape}")

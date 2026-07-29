@@ -125,7 +125,82 @@ def transform_batched(estimator, X, batch=4096):
         C[s:e] = estimator.transform(X[s:e])
     return C
 
- 
+
+def build_sparse_dict_basename(userInputList, all_img=None):
+    """Parameter-based codebook stem (no .joblib suffix, no version suffix)."""
+    if all_img is None:
+        volsplit = "False" if userInputList.allImgDictionaryFile else str(userInputList.splitSmallAndLarge)
+    elif all_img:
+        volsplit = "False"
+    else:
+        volsplit = str(userInputList.splitSmallAndLarge)
+    return (
+        f"sparse_dict_{userInputList.sparsityAlpha}_{userInputList.lassoAlpha}_"
+        f"{userInputList.dictionarySize}_ch{userInputList.chToClassify}_"
+        f"{userInputList.siftKeypointsLocation}key_{userInputList.siftThreshold}t_"
+        f"{userInputList.siftEdgeR}r_volsplit{volsplit}_{userInputList.siftNormalization}norm"
+    )
+
+
+def list_matching_codebooks(codebookFilesLoc, basename):
+    """All versioned codebooks matching a parameter basename."""
+    import re
+
+    matches = []
+    exact = codebookFilesLoc / f"{basename}.joblib"
+    if exact.exists():
+        matches.append(exact)
+    version_pattern = re.compile(re.escape(basename) + r"_(\d+)\.joblib$")
+    for path in codebookFilesLoc.glob(f"{basename}_*.joblib"):
+        if version_pattern.match(path.name):
+            matches.append(path)
+    return sorted(matches, key=lambda p: p.stat().st_mtime)
+
+
+def find_existing_codebook(codebookFilesLoc, basename):
+    """Most recently saved codebook with matching parameters."""
+    matches = list_matching_codebooks(codebookFilesLoc, basename)
+    return matches[-1] if matches else None
+
+
+def next_codebook_path(codebookFilesLoc, basename):
+    """Return a save path that will not overwrite an existing codebook."""
+    exact = codebookFilesLoc / f"{basename}.joblib"
+    if not exact.exists():
+        return exact
+    version = 1
+    while (codebookFilesLoc / f"{basename}_{version}.joblib").exists():
+        version += 1
+    return codebookFilesLoc / f"{basename}_{version}.joblib"
+
+
+def load_codebook_filename_from_run_config(saveFolder):
+    """Read the codebook filename recorded for this classification run."""
+    import json
+
+    run_config_path = saveFolder / "run_config.json"
+    if not run_config_path.is_file():
+        return None
+    data = json.loads(run_config_path.read_text())
+    return data.get("output_results", {}).get("codebookFileName") or None
+
+
+def normalize_dictionary_filename(name):
+    name = (name or "").strip()
+    if not name:
+        return ""
+    if not name.endswith(".joblib"):
+        name = f"{name}.joblib"
+    return name
+
+
+def resolve_specified_codebook_path(codebookFilesLoc, dictionaryFileName):
+    name = normalize_dictionary_filename(dictionaryFileName)
+    if not name:
+        return None
+    return codebookFilesLoc / name
+
+
 def generateSparseDictionary(allImagesCellFeatureDict, userInputList, filePath, outputResults):
     from sklearn.decomposition import MiniBatchDictionaryLearning, sparse_encode
     from sklearn.model_selection import train_test_split
@@ -143,23 +218,23 @@ def generateSparseDictionary(allImagesCellFeatureDict, userInputList, filePath, 
     # Create/save paths
     codebookFilesLoc = filePath.joinpath("codebookFiles")
     codebookFilesLoc.mkdir(exist_ok=True)
-    sparse_dict_selectImg_filename = f"sparse_dict_{userInputList.sparsityAlpha}_{userInputList.lassoAlpha}_{userInputList.dictionarySize}_ch{userInputList.chToClassify}_{userInputList.siftKeypointsLocation}key_{userInputList.siftThreshold}t_{userInputList.siftEdgeR}r_volsplit{userInputList.splitSmallAndLarge}_{userInputList.siftNormalization}norm.joblib"
-
-    sparse_dict_allimg_filename = f"sparse_dict_{userInputList.sparsityAlpha}_{userInputList.lassoAlpha}_{userInputList.dictionarySize}_ch{userInputList.chToClassify}_{userInputList.siftKeypointsLocation}key_{userInputList.siftThreshold}t_{userInputList.siftEdgeR}r_volsplitFalse_{userInputList.siftNormalization}norm.joblib"
-    
-    sparse_dict_filename = sparse_dict_allimg_filename if userInputList.allImgCodebookFile else sparse_dict_selectImg_filename
+    select_img_basename = build_sparse_dict_basename(userInputList, all_img=False)
+    all_img_basename = build_sparse_dict_basename(userInputList, all_img=True)
+    lookup_basename = all_img_basename if userInputList.allImgDictionaryFile else select_img_basename
+    specified_path = resolve_specified_codebook_path(codebookFilesLoc, userInputList.dictionaryFileName)
 
     compiledDescriptors = np.concatenate([np.stack(imgData["feature"]) for imgData in allImagesCellFeatureDict.values()], axis=0)
     # Split into train and validation sets
     X_train, X_val = train_test_split(compiledDescriptors, test_size=0.2, random_state=42)
 
     sparse_dictionary = None
-    if userInputList.codebookFile:
-        sparse_dict_fileLoc = codebookFilesLoc / sparse_dict_filename
-        if sparse_dict_fileLoc.exists():
-            print("Sparse dictionary found, loading now...")
-            sparse_dictionary = joblib.load(sparse_dict_fileLoc)             
-            outputResults.foundAllImgCodebook = True if userInputList.allImgCodebookFile else False
+    sparse_dict_fileLoc = None
+    if specified_path is not None:
+        if userInputList.dictionaryFile and specified_path.is_file():
+            sparse_dict_fileLoc = specified_path
+            print(f"Sparse dictionary found, loading now: {sparse_dict_fileLoc.name}")
+            sparse_dictionary = joblib.load(sparse_dict_fileLoc)
+            outputResults.foundAllImgCodebook = True if userInputList.allImgDictionaryFile else False
             outputResults.newCodebook = False
             dict_learner = MiniBatchDictionaryLearning(
                 n_components=sparse_dictionary.shape[0],
@@ -168,13 +243,31 @@ def generateSparseDictionary(allImagesCellFeatureDict, userInputList, filePath, 
                 n_jobs=-1
             )
             dict_learner.components_ = np.ascontiguousarray(sparse_dictionary)
-            
-        else:
-            sparse_dictionary = None
+    elif userInputList.dictionaryFile:
+        sparse_dict_fileLoc = find_existing_codebook(codebookFilesLoc, lookup_basename)
+        if sparse_dict_fileLoc is not None:
+            print(f"Sparse dictionary found, loading now: {sparse_dict_fileLoc.name}")
+            sparse_dictionary = joblib.load(sparse_dict_fileLoc)
+            outputResults.foundAllImgCodebook = True if userInputList.allImgDictionaryFile else False
+            outputResults.newCodebook = False
+            dict_learner = MiniBatchDictionaryLearning(
+                n_components=sparse_dictionary.shape[0],
+                transform_algorithm="lasso_cd",
+                transform_alpha=userInputList.sparsityAlpha,
+                n_jobs=-1
+            )
+            dict_learner.components_ = np.ascontiguousarray(sparse_dictionary)
 
     if sparse_dictionary is None:
         outputResults.newCodebook = True
-        sparse_dict_filename = sparse_dict_selectImg_filename if userInputList.splitSmallAndLarge else sparse_dict_allimg_filename
+        if specified_path is not None:
+            if specified_path.is_file():
+                sparse_dict_fileLoc = next_codebook_path(codebookFilesLoc, specified_path.stem)
+            else:
+                sparse_dict_fileLoc = specified_path
+        else:
+            save_basename = select_img_basename if userInputList.splitSmallAndLarge else all_img_basename
+            sparse_dict_fileLoc = next_codebook_path(codebookFilesLoc, save_basename)
         # Initialize MiniBatchDictionaryLearning
         dict_learner = MiniBatchDictionaryLearning(
             n_components=userInputList.dictionarySize,  # initial size (e.g., 500-1000)
@@ -192,30 +285,50 @@ def generateSparseDictionary(allImagesCellFeatureDict, userInputList, filePath, 
         # Fit the sparse dictionary
         sparse_dictionary = np.ascontiguousarray(dict_learner.fit(X_train).components_)
         # Save dictionary
-        joblib.dump(sparse_dictionary, codebookFilesLoc / sparse_dict_filename)
-        print(f"Sparse dictionary created and saved. Total time: {time.time() - start_time:.2f}s")
+        joblib.dump(sparse_dictionary, sparse_dict_fileLoc)
+        print(
+            f"Sparse dictionary created and saved to {sparse_dict_fileLoc.name}. "
+            f"Total time: {time.time() - start_time:.2f}s"
+        )
 
-    outputResults.codebookFileName = sparse_dict_filename
+    outputResults.codebookFileName = sparse_dict_fileLoc.name
     # Compute reconstruction error on validation set
 
     print("calculating reconstruction error now...")
-    # C_val = transform_batched(dict_learner, X_val, batch=4096)
-    # val_error = reconstruction_mse_batched(X_val, C_val, sparse_dictionary, batch=4096, per_feature=True)
-    val_error = -1
+    C_val = transform_batched(dict_learner, X_val, batch=4096)
+    val_error = reconstruction_mse_batched(X_val, C_val, sparse_dictionary, batch=4096, per_feature=True)
+    # val_error = -1
     outputResults.reconstructionError = val_error
     print(f"Reconstruction error on validation set: {val_error:.4f}")
     return sparse_dictionary, outputResults
 
 
 
-def loadCodebookSavepoint(filePath, userInputList):
+def loadCodebookSavepoint(filePath, userInputList, saveFolder=None):
     import joblib
 
     codebookFilesLoc = filePath.joinpath("codebookFiles")
-    sparse_dict_allimg_filename = f"sparse_dict_{userInputList.sparsityAlpha}_{userInputList.lassoAlpha}_{userInputList.dictionarySize}_ch{userInputList.chToClassify}_{userInputList.siftKeypointsLocation}key_{userInputList.siftThreshold}t_{userInputList.siftEdgeR}r_volsplitFalse_{userInputList.siftNormalization}norm.joblib"
-    sparse_dictionary = joblib.load(codebookFilesLoc / sparse_dict_allimg_filename)  
+    codebook_path = resolve_specified_codebook_path(codebookFilesLoc, userInputList.dictionaryFileName)
+    if codebook_path is not None and not codebook_path.is_file():
+        codebook_path = None
 
-    return sparse_dictionary
+    if codebook_path is None and saveFolder is not None:
+        saved_name = load_codebook_filename_from_run_config(saveFolder)
+        if saved_name:
+            candidate = codebookFilesLoc / saved_name
+            if candidate.is_file():
+                codebook_path = candidate
+
+    if codebook_path is None:
+        all_img_basename = build_sparse_dict_basename(userInputList, all_img=True)
+        codebook_path = find_existing_codebook(codebookFilesLoc, all_img_basename)
+        if codebook_path is None:
+            raise FileNotFoundError(
+                f"No codebook found for basename '{all_img_basename}' in {codebookFilesLoc}"
+            )
+
+    print(f"Loading codebook from savepoint: {codebook_path.name}")
+    return joblib.load(codebook_path)
 
 
 
@@ -1205,7 +1318,7 @@ def patch_bbox(loc_zyx, size, imgBounds):
 #   saveName = f"codebook_{userInputList.k}k_{userInputList.cellSize}cellsize_{userInputList.zModifier}zMod.csv"
 #   codebookFilesLoc = filePath.joinpath("codebookFiles")
 #   codebookFilesLoc.mkdir(exist_ok = True)
-#   if userInputList.codebookFile and codebookFilesLoc.joinpath(saveName).exists():
+#   if userInputList.dictionaryFile and codebookFilesLoc.joinpath(saveName).exists():
 #     print("codebook found, loading now...")
 #     codebook = np.loadtxt(codebookFilesLoc.joinpath(saveName), delimiter=",")
 #   else:

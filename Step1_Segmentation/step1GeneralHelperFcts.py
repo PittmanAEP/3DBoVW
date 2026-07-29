@@ -34,19 +34,21 @@ import re
 @dataclass
 class UserInputs:
     ##--- General Parameters --##    
-    segmentationChannel: int = field(default=0, metadata={"help": "Channel index used for segmentation input."})
-    requiredChannels: list[int] = field(default_factory=lambda: [1, 2], metadata={"help": "Channel indices that must pass the intensity-vs-background test for a crop to be kept. segmentationChannel is never tested. Indices >= channel count in an image are skipped for that image."})
-    signalThreshold: float = field(default=0.25, metadata={"help": "Threshold applied to signal when generating segmentation classes."})
+    segmentationChannel: int = field(default=1, metadata={"help": "Channel index used for segmentation input."})
+    normalizeImages: bool = field(default=False, metadata={"help": "If True, apply intensity normalization to the segmentation channel before segmentation."})
+    normalizationMethod: str = field(default="5-95", metadata={"help": "Method for intensity normalization. Options: '5-95' for 5th-95th percentile rescaling, 'asinh' for arcsinh transformation."})
+    requiredChannels: list[int] = field(default_factory=lambda: [], metadata={"help": "Channel indices that must pass the intensity-vs-background test for a crop to be kept. segmentationChannel is never tested. Indices >= channel count in an image are skipped for that image."})
+    signalThreshold: float = field(default=0.25, metadata={"help": "Threshold applied to signal when generating segmentation classes. 0.25 means the signal needs to be 25% above background signal."})
     verboseMessages: bool = field(default=True, metadata={"help": "If True, print verbose debugging messages."})    
     classNames: list[str] = field(default_factory=lambda: ["Control", "LOF"],
-        metadata={"help": "List of class names for analysis. For example ['Control', 'LOF'] or ['CGN_Control', 'GNP_nipblLOF']. These names are used for labeling the classes in the analysis and should correspond to the conditions/groups in your dataset. Separate conditions by _ or spaces or -."})
+        metadata={"help": "List of class names for analysis. For example ['Control', 'LOF'] or ['CGN_Control', 'GNP_nipblLOF']. These names are used for color coding the final graphs in the streamlit app, and should correspond to the conditions/groups in your dataset. Separate conditions by _ or spaces or -."})
 
     ##--- Cellpose Parameters ----##
     flow_threshold:float = field(default = 0.4, metadata={"help": "Cellpose flow threshold parameter. Lower this is you see merged cell masks."})
     cellprob_threshold: float = field(default=0.0, metadata={"help": "Cellpose cell probability threshold parameter. Lower values will yield more masks, including more false positives potentially."})
     tile_norm_blocksize: int = field(default=100, metadata={"help": "Cellpose tile normalization block size parameter. Reduce if running into memory usage issues."})
-    minSize: int = field(default=9000, metadata={"help": "Minimum cell size parameter."})
-    zAxis: int = field(default=0, metadata={"help": "Z-axis parameter for 3D segmentation."})
+    min_size: int = field(default=9000, metadata={"help": "Minimum cell size parameter."})
+    z_axis: int = field(default=0, metadata={"help": "Z-axis parameter for 3D segmentation."})
     buffer: int = field(default=10, metadata={"help": "X-Y padding (pixels/voxels) added around the detected region."})
     imgZCropValue: int = field(default=10, metadata={"help": "Crop margin for the z-dimension for the entire image. cropStart=cropValue, cropEnd=min(-cropValue,-1)."})
 

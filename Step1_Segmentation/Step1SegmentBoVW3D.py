@@ -95,7 +95,6 @@ def main():
     ##-- Prepare Streamlit visualization app ---
     streamlitFolder = saveFolder.joinpath("StreamlitApp")
     streamlitFolder.mkdir(exist_ok=True) 
-    # streamhf.moveTifsToFolder(saveFolder, streamlitFolder, userInputList)
     finalMetaDataPath = saveFolder / metaDataFileName
     numberOfChannels = streamhf.prepareImgsForSegmentationMaxProj(saveFolder, userInputList)
     streamhf.writeStreamlitAppSegmentation(streamlitFolder,finalMetaDataPath, parameterFileLoc, userInputList, numberOfChannels)

@@ -1,6 +1,6 @@
 {
   "_help": {
-    "allImgCodebookFile": "Whether to use all images for codebook construction. If codebook file is true then this parameter determines if the code looks for a codebook made with the entire dataset or one built on a subset of images.",
+    "allImgDictionaryFile": "Whether to use all images for dictionary construction. If dictionary file is true then this parameter determines if the code looks for a dictionary made with the entire dataset or one built on a subset of images.",
     "blockOccupancy": "How much the mask [if provided] should fill the block being analyzed. A value of 0.5 means that at least 50% of the block is covered by the mask.",
     "blockOverlap": "The overlap between adjacent blocks in the HOG feature extraction. A value of 0.5 means that blocks will overlap by 50%.",
     "blockSize": "The number of cells in each block for HOG feature extraction. A block is a larger region that contains multiple cells, and the HOG features are normalized within each block. A common choice is 2, which means each block will contain 2x2 cells.",
@@ -10,7 +10,8 @@
     "chToClassify": "The channel to classify.",
     "classNames": "List of class names for analysis. For example ['Control', 'LOF'] or ['CGN_Control', 'GNP_nipblLOF']. These names are used for labeling the classes in the analysis and should correspond to the conditions/groups in your dataset. Separate conditions by _ or spaces or -.",
     "classWeight": "The class weight for the logistic regression model.",
-    "codebookFile": "Whether to look for a pre-existing codebook. if false, it will generate a new codebook. If true, it will look for a codebook with the name specified by the parameters above. If it can't find a codebook with that name, it will generate a new codebook.",
+    "dictionaryFile": "Whether to look for a pre-existing dictionary. if false, it will generate a new dictionary. If true, it will look for a dictionary with the name specified by dictionaryFileName (if set) or by the parameters above. If it can't find a dictionary with that name, it will generate a new dictionary.",
+    "dictionaryFileName": "Optional exact codebook filename in codebookFiles/ (e.g. sparse_dict_0.1_1.0_200_ch1_allkey_0.03t_6r_volsplitFalse_5-95norm.joblib). If set, the pipeline looks for this file first; if it is missing, a new codebook is created and saved under this name.",
     "dictionarySize": "The size of the visual words codebook.",
     "hogNormalization": "How do you want to normalize the HOG descriptors? Options are 'asinh', '5-95', or 'none'. The 5-95 method scales the descriptor values based on the 5th and 95th percentiles, which can help mitigate the influence of outliers and improve the robustness of the descriptors.",
     "l1Grid": "The grid of l1 values for hyperparameter tuning.",
@@ -22,7 +23,7 @@
     "normSmooth": "Whether to smooth the normalized features for Tfidf normalization.",
     "normSubLinear": "Whether to use sub-linear normalization  for Tfidf normalization.",
     "normalizeMethod": "The normalization method for the feature vectors. Options are: tfidf, l2 norm, none, L2 tfidf, l2 exclude tfidf, tfidf L2, tfidf L2 threshold, l1 norm, tfidf l1",
-    "numberOfNeighbors": "The number of neighbors to consider for k-NN based methods.",
+    "umapNeighborSweep": "Sweep through the list of neighbors for UMAP and save the results.",
     "phiHistogramBins": "The number of bins for the phi histogram in the HOG feature extraction. A common choice is 36, which means the phi histogram will have 36 bins.",
     "pooling": "The pooling method for sparse word assignment for patch analysis. Options are: sum or max.",
     "removeSmallBadCrops": "Do you want to remove small crops that are smaller than a certain threshold?",
@@ -42,7 +43,7 @@
     "zDriveSaveFolder": "If you want to transfer the processed files to a different location, specify the path to the folder where you want to save the files. Make sure to include the trailing slash. This is helpful if you need to run the code on a server and want to save the results locally or in a different location.",
     "zModifier": "A modifier to help with the anisotropicity found in many microscopy volumes. This is used to scale the z-axis of the HOG feature extraction. A value of 0.5 means that the z-axis will be scaled by 0.5."
   },
-  "allImgCodebookFile": true,
+  "allImgDictionaryFile": true,
   "blockOccupancy": 0.5,
   "blockOverlap": 0.5,
   "blockSize": 2,
@@ -61,7 +62,8 @@
     "nipblLOF"
   ],
   "classWeight": "balanced",
-  "codebookFile": true,
+  "dictionaryFile": true,
+  "dictionaryFileName": "",
   "dictionarySize": 200,
   "hogNormalization": "5-95",
   "l1Grid": [
@@ -78,7 +80,7 @@
   "normSmooth": false,
   "normSubLinear": true,
   "normalizeMethod": "tfidf l2",
-  "numberOfNeighbors": 4,
+  "umapNeighborSweep": [2,3,4,5,6,10],
   "phiHistogramBins": 36,
   "pooling": "sum",
   "removeSmallBadCrops": false,

@@ -24,7 +24,6 @@ class UserInputs():
     chToClassify: int = field(default = 1, metadata={"help": "The channel to classify."})
     siftNormalization: str = field(default="5-95", metadata={"help": "How do you want to normalize the SIFT descriptors? Options are 'asinh', '5-95', or 'none'. The 5-95 method scales the descriptor values based on the 5th and 95th percentiles, which can help mitigate the influence of outliers and improve the robustness of the descriptors."})
     hogNormalization: str = field(default="5-95", metadata={"help": "How do you want to normalize the HOG descriptors? Options are 'asinh', '5-95', or 'none'. The 5-95 method scales the descriptor values based on the 5th and 95th percentiles, which can help mitigate the influence of outliers and improve the robustness of the descriptors."})
-    removeSmallBadCrops: bool = field(default = False, metadata={"help": "Do you want to remove small crops that are smaller than a certain threshold?"})
     splitSmallAndLarge: bool = field(default=False, metadata={"help": "Do you want to split the images into small and large categories for processing?"})
     nJobs: int = field(default=10, metadata={"help": "How many parallel jobs do you want to run when processing HOG features? If nJobs is too high you might run out of memory and crash the program."})
                 
@@ -55,8 +54,9 @@ class UserInputs():
     dictionarySize: int = field(default=200, metadata={"help": "The size of the visual words codebook."})
     sparsityAlpha: float = field(default = 0.1, metadata={"help": "The sparsity alpha parameter for codebook construction."}) 
     lassoAlpha: float = field(default = 1.0, metadata={"help": "The lasso alpha parameter for codebook construction."})
-    codebookFile: bool = field(default = True, metadata={"help": "Whether to look for a pre-existing codebook. if false, it will generate a new codebook. If true, it will look for a codebook with the name specified by the parameters above. If it can't find a codebook with that name, it will generate a new codebook."}) 
-    allImgCodebookFile: bool = field(default = True, metadata={"help": "Whether to use all images for codebook construction. If codebook file is true then this parameter determines if the code looks for a codebook made with the entire dataset or one built on a subset of images."})
+    dictionaryFile: bool = field(default = True, metadata={"help": "Whether to look for a pre-existing dictionary. if false, it will generate a new dictionary. If true, it will look for a dictionary with the name specified by dictionaryFileName (if set) or by the parameters below. If it can't find a dictionary with that name, it will generate a new dictionary."}) 
+    dictionaryFileName: str = field(default="", metadata={"help": "Optional exact codebook filename in codebookFiles/ (e.g. sparse_dict_0.1_1.0_200_ch1_allkey_0.03t_6r_volsplitFalse_5-95norm.joblib). If set, the pipeline looks for this file first; if it is missing, a new codebook is created and saved under this name."})
+    allImgDictionaryFile: bool = field(default = True, metadata={"help": "Whether to use all images for dictionary construction. If dictionary file is true then this parameter determines if the code looks for a dictionary made with the entire dataset or one built on a subset of images."})
     normalizeMethod: str = field(default = "tfidf l2", metadata={"help": "The normalization method for the feature vectors. Options are: tfidf, l2 norm, none, L2 tfidf, l2 exclude tfidf, tfidf L2, tfidf L2 threshold, l1 norm, tfidf l1"})
     normSmooth: bool = field(default = False, metadata={"help": "Whether to smooth the normalized features for Tfidf normalization."})
     normSubLinear: bool = field(default = True, metadata={"help": "Whether to use sub-linear normalization  for Tfidf normalization."})
@@ -70,10 +70,11 @@ class UserInputs():
     classWeight: str = field(default="balanced", metadata={"help": "The class weight for the logistic regression model."})
     cGrid: tuple[float, ...] = field(default=(0.1, 0.3, 1.0, 3.0, 10.0), metadata={"help": "The grid of C values for hyperparameter tuning."})
     l1Grid: tuple[float, ...] = field(default=(0.1, 0.3, 0.5, 0.7), metadata={"help": "The grid of l1 values for hyperparameter tuning."})
-    numberOfNeighbors: int = field(default=4, metadata={"help": "The number of neighbors to consider for k-NN based methods."})
+    umapNeighborSweep: list[int] = field(default_factory=lambda: [2, 3, 4, 5, 6, 10], metadata={"help": " Sweep through the list of neighbors for UMAP and save the results."})
     classNames: list[str] = field(default_factory=lambda: ["Control", "nipblLOF"],
         metadata={"help": "List of class names for analysis. For example ['Control', 'LOF'] or ['CGN_Control', 'GNP_nipblLOF']. These names are used for labeling the classes in the analysis and should correspond to the conditions/groups in your dataset. Separate conditions by _ or spaces or -."})
-    
+    attnThresholdHaralick: float = field(default=0.05, metadata={"help": "The threshold for attention when calculating Haralick features."})
+
     @staticmethod
     def parse_name(name: str) -> list[str]:
         parts = re.split(r"[_\-\s]+", name)
@@ -120,19 +121,19 @@ def getClassificationUserInputs(filePath, user_inputs_json = None, generateCodeb
 
     if generateCodebook:
         userInputList.splitSmallAndLarge = False
-        userInputList.codebookFile = False
-        userInputList.allImgCodebookFile = True
+        userInputList.dictionaryFile = False
+        userInputList.allImgDictionaryFile = True
 
     ##make new folder and save all results there
     print("now making a new folder to save results in...")
-    saveFolder = filePath.joinpath(f"Classify_{userInputList.dictionarySize}w_ch{userInputList.chToClassify}_{userInputList.siftNormalization}_split{userInputList.splitSmallAndLarge}_allImgDict{userInputList.allImgCodebookFile}")
+    saveFolder = filePath.joinpath(f"Classify_{userInputList.dictionarySize}w_ch{userInputList.chToClassify}_{userInputList.siftNormalization}_split{userInputList.splitSmallAndLarge}_allImgDict{userInputList.allImgDictionaryFile}")
     if not saveFolder.exists():
         saveFolder.mkdir()
     else:
         i = 0
         while saveFolder.exists():
             i += 1
-            saveFolderName =f"Classify_{userInputList.dictionarySize}w_ch{userInputList.chToClassify}_{userInputList.siftNormalization}_split{userInputList.splitSmallAndLarge}_allImgDict{userInputList.allImgCodebookFile}_{i}"
+            saveFolderName =f"Classify_{userInputList.dictionarySize}w_ch{userInputList.chToClassify}_{userInputList.siftNormalization}_split{userInputList.splitSmallAndLarge}_allImgDict{userInputList.allImgDictionaryFile}_{i}"
             saveFolder = filePath.joinpath(saveFolderName)
         saveFolder.mkdir()
 
@@ -141,16 +142,7 @@ def getClassificationUserInputs(filePath, user_inputs_json = None, generateCodeb
 
     outputResults = OutputResults()
 
-    extra = {
-    "note": "User Inputs for Classification",
-    "results_path": saveFolder}
-
-    config = build_run_config(userInputList, extra=extra)
-
-    # Choose where to save (without extension). For example, inside the results folder:
-    out_base = saveFolder / "run_config"
-
-    save_run_config(config, str(out_base))
+    save_classification_run_config(saveFolder, userInputList, outputResults)
 
     return userInputList, saveFolder, outputResults
 
@@ -186,7 +178,7 @@ def save_user_inputs_json(user_inputs, out_path, include_help: bool = True) -> P
 
 def printUserInputs(userInputList, filePath):
     from dataclasses import fields
-    fileList = list(filePath.glob("*.tif"))
+    fileList = list(filePath.glob("allch_positiveCells/*_hyperstack.tif"))
     print(f"""Welcome to 3D Bag of Visual Words Step One: Segmentation! \n
           Your file path has: {len(fileList)} files. Your user input parameters are                        
           """
@@ -247,9 +239,9 @@ def load_user_inputs_json(json_path, cls = UserInputs, merge_with_defaults: bool
 
 
 
-def build_run_config(user_inputs, extra=None):
+def build_run_config(user_inputs, extra=None, output_results=None):
     """
-    Combine your dataclass with optional extra fields.
+    Combine your dataclass with optional extra fields and run outputs.
     Everything is converted to basic (serializable) types.
     """
     from datetime import datetime, timezone
@@ -266,7 +258,23 @@ def build_run_config(user_inputs, extra=None):
     if extra:
         # Put ad-hoc fields under meta to avoid clobbering user_inputs
         cfg["meta"].update(_to_basic(extra)) # type: ignore
+    if output_results is not None:
+        cfg["output_results"] = _to_basic(output_results)
     return cfg
+
+
+def save_classification_run_config(save_folder, user_input_list, output_results):
+    """
+    Write run_config.yml / .json under save_folder, including user inputs and OutputResults.
+    Call again after classification or codebook steps so output_results reflects final values.
+    """
+    save_folder = Path(save_folder)
+    extra = {
+        "note": "User Inputs for Classification",
+        "results_path": save_folder,
+    }
+    config = build_run_config(user_input_list, extra=extra, output_results=output_results)
+    save_run_config(config, str(save_folder / "run_config"))
 
 def save_run_config(config, out_base_path):
     """
@@ -300,7 +308,15 @@ def _to_basic(x):
 
     if is_dataclass(x):
         x = asdict(x) # type: ignore
-    if x is None or isinstance(x, (str, int, float, bool)):
+    if x is None:
+        return x
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    # NumPy scalars before int/float/bool: np.float64 subclasses float and np.int64 subclasses int
+    # in NumPy 1.x, so an early isinstance(..., float) would return a non-JSON/YAML-safe value.
+    if isinstance(x, np.generic):
+        return x.item()
+    if isinstance(x, (str, int, float, bool)):
         return x
     if isinstance(x, dict):
         return {str(k): _to_basic(v) for k, v in x.items()}
@@ -310,10 +326,6 @@ def _to_basic(x):
         return str(x)
     if isinstance(x, Enum):
         return x.value
-    if isinstance(x, np.ndarray):
-        return x.tolist()
-    if isinstance(x, (np.integer, np.floating, np.bool_)):
-        return x.item()
     # Fallback: readable string
     return repr(x)
 
@@ -365,6 +377,7 @@ def generateCodebookAllFiles(filePath,userInputList,saveFolder,outputResults):
     allImagesCellFeatureDict = classFct.extractKeypointsFeatures(chCellCropLocation,userInputList, saveFolder, allImagesCellFeatureDict)
     classFct.visualizeAnalyzedLocations(allImagesCellFeatureDict, saveFolder, userInputList)
     codebook, outputResults = classFct.generateSparseDictionary(allImagesCellFeatureDict, userInputList, filePath, outputResults)
+    save_classification_run_config(saveFolder, userInputList, outputResults)
 
 
 
@@ -382,29 +395,28 @@ def compileChCellCrops(filePath,userInputList, saveFolder):
     ch2CropFolder.mkdir(exist_ok = True)
 
     allChFolder = filePath.joinpath("allch_positiveCells")
-    if userInputList.singleChannel:
-        allChList = list(allChFolder.rglob("*.tif"))
-    else:
-        allChList = list(allChFolder.rglob("*hyperstack*.tif"))
 
-    # if userInputList.rgbMask:
-    #     convertRGBMasktoBinary(allChFolder, userInputList)
+    hyperstacks = list(allChFolder.rglob("*hyperstack*.tif"))
+    if hyperstacks:
+        allChList = hyperstacks
+    else:
+        mask_sub = userInputList.segmentationMaskString.lower()
+        allChList = [
+            p for p in allChFolder.rglob("*.tif")
+            if mask_sub not in p.name.lower()]
 
     mask_glob = f"*{userInputList.segmentationMaskString}*.tif"
     maskList = list(allChFolder.rglob(mask_glob))
-    # segmentationList = list(allChFolder.rglob("*Seg*.tif")) if userInputList.segmentationAvailable else []
     badStringList = ["eroded", "cleaned", "edt", "rgb"]
     refinedMaskList = [mask for mask in maskList if not any(bad_str in mask.name.lower() for bad_str in badStringList)]
 
     for file in refinedMaskList:
         shutil.copy2(file, ch2CropFolder.joinpath(file.name))     
 
-    # for file in segmentationList:
-    #     shutil.copy2(file, ch2CropFolder.joinpath(file.name)) 
-
     strChannel = str(userInputList.chToClassify)
     for crop in allChList:
-        imgNameOnly = crop.name.rsplit("_hyperstack")[0]
+        ch_suffix = f"_ch{strChannel}"
+        imgNameOnly = crop.stem.rsplit("_hyperstack", 1)[0]
         hyperName = ch2CropFolder.joinpath(crop.name)        
         tmpHyper = imread(crop)        
 
@@ -414,7 +426,10 @@ def compileChCellCrops(filePath,userInputList, saveFolder):
         else:
             tmpCrop = tmpHyper
 
-        finalSaveName = ch2CropFolder / f"{imgNameOnly}_ch{strChannel}.tif" if not userInputList.singleChannel else hyperName
+        if imgNameOnly.endswith(ch_suffix):
+            finalSaveName = ch2CropFolder / f"{imgNameOnly}.tif"
+        else:
+            finalSaveName = ch2CropFolder / f"{imgNameOnly}_ch{strChannel}.tif"
         imsave(finalSaveName, tmpCrop)
 
     sampleNumber = len(allChList)
@@ -460,73 +475,6 @@ def compileChCellCrops(filePath,userInputList, saveFolder):
 #             metadata={"axes": "ZCYX"},)
 
 
-
-
-
-def removeBadSmallBlankCrops(chCellCropLocation, filePath, saveFolder, userInputList):
-    import shutil
-    from skimage.io import imread
-    import numpy as np
-
-    ##find txt file that has list of bad crops
-    badFolderLocation = saveFolder.joinpath("badCrops")
-    badFolderLocation.mkdir(exist_ok = True)     
-
-    userRemovedCGN = 0
-    userRemovedGNP = 0
-    lowSignalRemovedCGN = 0   
-    lowSignalRemovedGNP = 0 
-
-    txtFileLoc = filePath.joinpath("bad_crop_list.txt")
-    if not txtFileLoc.exists():
-        print(f"can't find text file that lists bad cell crops. I looked here: {txtFileLoc}...")
-        badFileNamesRefined = []
-    else:
-        with open(txtFileLoc, 'r') as file:
-            content = file.read()     
-        badFileNames = content.split()        
-        badFileNamesRefined = [file.rsplit("_",1)[0] for file in badFileNames]
-    fullListOfCellCrops = list(chCellCropLocation.glob("*.tif"))
-
-    for file in fullListOfCellCrops:
-        tmpMatchName = file.stem.rsplit("_",1)[0]
-        if tmpMatchName in badFileNamesRefined:
-            shutil.move(file, badFolderLocation.joinpath(file.name))
-            if "CGN" in file.name:
-                userRemovedCGN += 1
-            if "GNP" in file.name:
-                userRemovedGNP += 1
-            print(f"bad crop: {file.stem}")
-    
-    if userInputList.chToClassify == 0:
-      print("checking for good Hoechst signal in cell crops")
-      imgList = list(chCellCropLocation.glob("*ch0.tif"))
-      for img in imgList:
-        tmpCh0Img = imread(img)
-        tmpch0ImgName = img.stem
-        tmpCellposeMaskName = chCellCropLocation.joinpath(
-            tmpch0ImgName.replace("_ch0", f"_{userInputList.segmentationMaskString}.tif")
-        )
-        tmpMask = imread(tmpCellposeMaskName)
-        bgPixelsOnly = tmpCh0Img[tmpMask == 0]
-        avgBgValue = np.mean(bgPixelsOnly)
-        signalPixels = tmpCh0Img[tmpMask > 0]
-        avgSignal = np.mean(signalPixels)
-        if avgSignal < (avgBgValue + avgBgValue*.25):
-            # print(f"Hoecht signal for {tmpch0ImgName} was too low, signal {avgSignal} to bg {avgBgValue}")
-            if "CGN" in img.stem:
-                lowSignalRemovedCGN += 1
-            if "GNP" in img.stem:
-                lowSignalRemovedGNP += 1
-            strToMove = img.stem.rsplit("_",1)[0]
-            listToMove = list(chCellCropLocation.glob(f"*{strToMove}*.tif"))
-            for file in listToMove:            
-                shutil.move(file, badFolderLocation.joinpath(file.name))
-
-    print(f"CGN cells removed: {userRemovedCGN} cells removed by matching with bad list and {lowSignalRemovedCGN} removed due to low Hoechst signal.")
-    print(f"GNP cells removed: {userRemovedGNP} cells removed by matching with bad list and {lowSignalRemovedGNP} removed due to low Hoechst signal.")
-
-
     
  
 def sortLargeAndSmallNuclei(chCellCropLocation, filePath, saveFolder, userInputList):
@@ -552,7 +500,7 @@ def sortLargeAndSmallNuclei(chCellCropLocation, filePath, saveFolder, userInputL
             f"ch{userInputList.chToClassify}.tif", f"{userInputList.segmentationMaskString}.tif"
         )
         hyperstackName = chCellCropLocation / file.name.replace(f"ch{userInputList.chToClassify}.tif","hyperstack.tif")
-        segMaskName = chCellCropLocation / file.name.replace(f"ch{userInputList.chToClassify}.tif",f"ch{userInputList.segmentationChannel}signalSeg.tif")
+        # segMaskName = chCellCropLocation / file.name.replace(f"ch{userInputList.chToClassify}.tif",f"ch1signalSeg.tif")
         ch1SegMaskName  = filePath / "allch_positiveCells" / file.name.replace(f"ch{userInputList.chToClassify}.tif",f"ch1signalSeg.tif")
         tmpCellposeMask = imread(tmpCellposeMaskName)
         tmpch1Seg = imread(ch1SegMaskName) if ch1SegMaskName.exists() else tmpCellposeMask
@@ -669,7 +617,7 @@ def runSingleScaleClassificationSparse(userInputList,chCellCropLocation,saveFold
     if runFromSavePoint:
         allImagesCellFeatureDict = classFct.dictionaryLoad(saveFolder) 
         val_error = -1000    
-        codebook = classFct.loadCodebookSavepoint(filePath, userInputList)   
+        codebook = classFct.loadCodebookSavepoint(filePath, userInputList, saveFolder)   
         allImagesCellFeatureDict, tfidfObject = classFct.normalizeVectors(saveFolder, userInputList,allImagesCellFeatureDict)    
 
     else:

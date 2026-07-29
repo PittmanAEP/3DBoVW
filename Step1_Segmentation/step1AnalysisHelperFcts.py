@@ -145,6 +145,7 @@ def sortCellCropsByChannelSignal(userInputList, saveFolder):
     signalThreshold = userInputList.signalThreshold
     seg_ch = userInputList.segmentationChannel
     required = list(dict.fromkeys(userInputList.requiredChannels))
+    channelPositiveFolder = saveFolder / "channelPositiveCrops"
 
     def passes_intensity_threshold(avg, bg):
         if np.isnan(avg):
@@ -152,7 +153,7 @@ def sortCellCropsByChannelSignal(userInputList, saveFolder):
         return avg > (bg + bg * signalThreshold)
 
     def channel_positive_folder(c):
-        p = saveFolder.joinpath(f"adjustedChannels/ch{c}_positiveCells")
+        p = channelPositiveFolder / f"ch{c}_positiveCells"
         p.mkdir(parents=True, exist_ok=True)
         return p
 

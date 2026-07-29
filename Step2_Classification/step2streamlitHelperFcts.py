@@ -40,7 +40,7 @@ clusterSummaryPath = dataFrameFolder / "cluster_summary_normalizedFrequencyVecto
 wholeDictionaryPath = savePointsFolder / "allImagesCellFeatureDict.joblib"
 lrEvalPath = dataLoc.parent / "logreg_eval"
 outputPath = dataLoc.parent / "outputGraphs"
-
+attentionMapFolder = dataLoc.parent / "attention_maps"
 canonical_conditions = {class_names_json}
 segmentation_mask_suffix = {json.dumps(userInputList.segmentationMaskString)}
 
@@ -439,11 +439,13 @@ if "apply_filter_freq" not in st.session_state:
     st.session_state.apply_filter_freq = False
 if "reset_filter_freq" not in st.session_state:
     st.session_state.reset_filter_freq = False
+if "img_index" not in st.session_state:
+    st.session_state.img_index = 0
 
 
 #---- Set up tabs -------
-tab1_umap, tabClusterSum, tab4_patches, tab_LR_info, tab_help = st.tabs(
-    ["UMAP Results", "Cluster Summary", "Image Patches", "Logistic Regression", "How to Use"])
+tab1_umap, tabClusterSum, tab4_attn, tab_LR_info, tab_help = st.tabs(
+    ["UMAP Results", "Cluster Summary", "Attention Maps", "Logistic Regression", "How to Use"])
 
 with tab1_umap: 
     # ---- Scatter plot with click support ----
@@ -728,6 +730,7 @@ with tab_help:
             - choose transparency of the attention map
             - show or hide the attention map
             '''
+        )
 
     with st.expander("Logistic Regression"):
         st.markdown(

@@ -1189,7 +1189,7 @@ def runHaralickMultiClasses(allImagesCellFeatureDict, saveFolder, userInputList)
     harFeatureFolder = saveFolder / "haralickFeatureMaps"
     harFeatureFolder.mkdir(exist_ok = True)
     nLevels = 32    
-    attnThreshold = 0.05 #0.50
+    attnThreshold = userInputList.attnThresholdHaralick #0.05 #0.50
     # which Haralick features you want full 3D maps for
     features_for_maps = [0,1,2,3,4, 5, 6,7,8,9,10,11,12]
     # this will hold all maps for all images
@@ -1265,18 +1265,10 @@ def robust_norm(arr, p_lo=1, p_hi=99):
     import numpy as np
     """Normalize to 0..1 using nanpercentiles; NaNs -> 0."""
     arr = arr.astype(np.float32, copy=False)
-    # m = np.isfinite(arr)
-    # if not np.any(m):
-    #     return np.zeros_like(arr, dtype=np.float32)
 
     lo, hi = np.nanpercentile(arr, [p_lo, p_hi])
-    # if not np.isfinite(lo) or not np.isfinite(hi) or hi <= lo:
-    #     out = np.zeros_like(arr, dtype=np.float32)
-    #     out[~m] = 0
-    #     return out
 
     out = (np.clip(arr, lo, hi) - lo) / (hi - lo)
-    # out[~m] = 0
     return out
 
 def make_rgb_overlay(gray01, r01, g01, b01, gain=1.0):
@@ -1952,7 +1944,7 @@ def runPCAandUmapSparse(multiScaleVectors, saveFolder, userInputList, sampleNumb
     print("Starting u-map....")
     print("scanning umap conditions now")
 
-    uMAPConditions = [2, 3, 4, 5, 6, 10]
+    uMAPConditions = userInputList.umapNeighborSweep
     data_list = []
     for condition in uMAPConditions:
         print(f"working on {condition} number of neighbors...")
@@ -1992,15 +1984,15 @@ def runPCAandUmapSparse(multiScaleVectors, saveFolder, userInputList, sampleNumb
     umapScanMetaData.to_excel(finalMetaDataPath)
 
 
-    reducer = UMAP(n_neighbors=userInputList.numberOfNeighbors, n_components=2, n_epochs=1000, metric="euclidean", random_state=42)
-    embedding = reducer.fit_transform(normScaledFreqVectors)
+    # reducer = UMAP(n_neighbors=userInputList.numberOfNeighbors, n_components=2, n_epochs=1000, metric="euclidean", random_state=42)
+    # embedding = reducer.fit_transform(normScaledFreqVectors)
         
     for i, imageName in enumerate(multiScaleVectors.keys()):
         multiScaleVectors[imageName] = {
             "PCAx": pca_result[i, 0],
             "PCAy": pca_result[i, 1],
-            "umapx": embedding[i, 0], # type: ignore
-            "umapy": embedding[i, 1], # type: ignore
+            # "umapx": embedding[i, 0], # type: ignore
+            # "umapy": embedding[i, 1], # type: ignore
             freqVectorChoice: multiScaleVectors[imageName][freqVectorChoice]  
         }
           
@@ -2013,8 +2005,8 @@ def runPCAandUmapSparse(multiScaleVectors, saveFolder, userInputList, sampleNumb
             "image_name": image_name,
             "PCAx": pca_result[i, 0],
             "PCAy": pca_result[i, 1],
-            "umapx": embedding[i, 0], # type: ignore
-            "umapy": embedding[i, 1], # type: ignore
+            # "umapx": embedding[i, 0], # type: ignore
+            # "umapy": embedding[i, 1], # type: ignore
             "group": groupStr,
         }    
         # Add normalized frequency vector as separate columns
@@ -2027,21 +2019,17 @@ def runPCAandUmapSparse(multiScaleVectors, saveFolder, userInputList, sampleNumb
             image_entry[f"word_{idx}"] = value
         
         data_list.append(image_entry)
-
+ 
     updatedMetaData = pd.DataFrame(data_list)
     metaDataSplits = updatedMetaData["image_name"].str.split("_", expand = True)
     columnNames = updatedMetaData["image_name"].iloc[0].split('_')
     metaDataSplits.columns = columnNames
     updatedMetaData = pd.concat([updatedMetaData, metaDataSplits], axis = 1)
 
-    # for col in updatedMetaData.columns:
-    #     if col.lower() == "control" or col.lower() == userInputList.conditionStr.lower():
-    #         updatedMetaData = updatedMetaData.rename(columns={col: "condition"})
-
     updatedMetaData.to_csv(dataFrameFolder.joinpath("PCA_Frequency_Vector_Data_sparse.csv"), index=False)
-    save_umap_jpg(updatedMetaData, outputGraphFolder, userInputList, "group", userInputList.numberOfNeighbors)
+    # save_umap_jpg(updatedMetaData, outputGraphFolder, userInputList, "group", userInputList.numberOfNeighbors)
 
-    finalMetaDataPath = saveFolder.joinpath(f"{sampleNumber}files_{userInputList.dictionarySize}_words_ch{userInputList.chToClassify}_{userInputList.numberOfNeighbors}_n_sparse.xlsx") 
+    finalMetaDataPath = saveFolder.joinpath(f"{sampleNumber}files_{userInputList.dictionarySize}_words_ch{userInputList.chToClassify}_sparse.xlsx") 
 
     updatedMetaData.to_excel(finalMetaDataPath)
 
@@ -2234,6 +2222,7 @@ def runHarralick3D(allImageDictionary, saveFolder, userInputList):
         valid = tmpMask.astype(bool)            
         vals = tmpImg[valid]
         # robust range (you can tweak these percentiles)
+        #lo, hi = np.percentile(vals, [5, 95])
         lo, hi = np.percentile(vals, [1, 99])
         vol_clipped = np.clip(tmpImg, lo, hi)
         vol_norm = (vol_clipped - lo) / (hi - lo)

@@ -8,7 +8,8 @@ def prepareImgsForSegmentationMaxProj(saveFolder, userInputList):
     if userInputList.verboseMessages:
         print("generating max projections for visualization")
     folderPaths = list(saveFolder.glob("img*"))
-    maxProjectionFolder = saveFolder.joinpath("maxProjections")
+    streamlitFolder = saveFolder.joinpath("StreamlitApp")
+    maxProjectionFolder = streamlitFolder.joinpath("maxProjections")
     maxProjectionFolder.mkdir(exist_ok = True)
     for folder in folderPaths:
         imgNameOnly = folder.name.rsplit('img_')[1]
@@ -26,26 +27,6 @@ def prepareImgsForSegmentationMaxProj(saveFolder, userInputList):
         imsave(saveImgName, tmpImgMax)
         imsave(saveMaskName, tmpMaskMax)
     return numberOfChannels
-
-def moveTifsToFolder(saveFolder, streamlitFolder, userInputList):
-    from skimage.io import imread, imsave
-    import warnings
-    warnings.filterwarnings("ignore", category=UserWarning, message=".*low contrast image*")
-    if userInputList.verboseMessages:
-        print("copying full image files to streamlit folder")
-    fileLoc = saveFolder / "maxProjections"
-    fileList = fileLoc.rglob("*.tif")
-    refinedList = [filePath for filePath in fileList if "Cellpose" not in filePath.name]
-    for file in refinedList:
-        imgName = file.name.replace("_max.tif", "")
-        fullPath = saveFolder / imgName / f"{imgName}.tif"
-        tmpFile = imread(fullPath)
-        imsave(streamlitFolder / f"{imgName}.tif" ,tmpFile)
-
-        fullMaskPath = saveFolder / imgName / f"{imgName}_CellposeMasks.tif"
-        tmpMask = imread(fullMaskPath)
-        imsave(streamlitFolder / f"{imgName}_CellposeMasks.tif", tmpMask)
-
 
 def writeStreamlitAppSegmentation(streamlitAppFolder,finalMetaDataPath, parameterFileName, userInputList, numberOfChannels):
     import json
@@ -72,8 +53,8 @@ import json
 dataLoc = Path("{finalMetaDataPath}")
 jsonFile = Path("{parameterFileName}")
 imageBasePath = dataLoc.parent / "allch_positiveCells"
-maxProjectionLoc = dataLoc.parent / "maxProjections"
-wholeImgBasePath = maxProjectionLoc.parent
+maxProjectionLoc = dataLoc.parent / "streamlitApp" / "maxProjections"
+wholeImgBasePath = dataLoc.parent
 numberOfChannels = {numberOfChannels}
 available_channels = list(range(numberOfChannels))
 listOfWholeImgs = [p.name for p in wholeImgBasePath.glob("img_*") if p.is_dir()]
@@ -149,7 +130,7 @@ def get_clicked_cell_id(coords, mask, display_width):
     y = int(coords['y'] * scale_y)
     return mask[y, x]
 
-def display_cell_crop_viewer(selected_image, cell_id, cropsLoc):
+def display_cell_crop_viewer(selected_image, cell_id, cropsLoc, selected_channel):
     import tifffile as tiff
     import matplotlib.pyplot as plt
 
@@ -158,7 +139,7 @@ def display_cell_crop_viewer(selected_image, cell_id, cropsLoc):
 
     if fullImgCropName.exists():
         overlayCropMask = st.checkbox("Show cellpose mask", value=True)
-        tmpImgVol = tiff.imread(fullImgCropName)[1,:,:,:]
+        tmpImgVol = tiff.imread(fullImgCropName)[selected_channel,:,:,:]
         tmpMaskVol = tiff.imread(fullMaskCropName)
         zIndexCropViewer = st.slider("Z-slice to display", 0, tmpImgVol.shape[0]-1, round(tmpImgVol.shape[0]//2), key="crop_zIndex")
         alphaCropViewer = st.slider("Mask transparency", 0.0, 1.0, 0.5, key="crop_alpha")
@@ -245,13 +226,13 @@ with howToTab:
         r'''
 ### Overview
 
-This app helps you **review 3D segmentation results**, compare **nuclear volumes** across conditions, set **volume-based filters**, and **flag individual cell crops** to exclude from further work. Data are loaded from your run's metadata spreadsheet and image folders next to it.
+This app helps you **review 3D segmentation results**, compare **volumes** across conditions, set **volume-based filters**, and **flag individual cell crops** to exclude from further work. Data are loaded from your run's metadata spreadsheet and image folders next to it.
 
 ---
 
 ### Segmentation Results tab
 
-- **Violin and histogram charts** plot nuclear volume (`Volume_pixels`) by **condition**. Conditions are inferred from each cell's `baseName` by substring match against `conditionList` (copied from `classNames` in your Step 1 `user_inputs.json` when this app was generated). Names that match no class are labeled **Unassigned**.
+- **Violin and histogram charts** plot volume (`Volume_pixels`) by **condition**. Conditions are inferred from each cell's `baseName` by substring match against `conditionList` (copied from `classNames` in your Step 1 `user_inputs.json` when this app was generated). Names that match no class are labeled **Unassigned**.
 - **KDE plot** shows the distribution of volumes per condition, with **dashed vertical lines** for the thresholds you set in the sidebar of that section.
 - Use **Set volume threshold per group** to enter a volume cutoff for each condition. The table below the chart shows how many cells fall **below** vs **above** each threshold.
 - **Select volume type to keep for each group** uses one radio choice per condition: keep **small** volumes, **large** volumes, **none**, or **all**. These choices are stored in the summary table (boolean columns).
@@ -295,7 +276,7 @@ with sizePlots:
         )
 
     figVolViolin.update_layout(
-        title="Nuclear Size",
+        title="Mask Size",
         xaxis_title="condition",
         yaxis_title="Volume (pixels)"
     )
@@ -304,25 +285,6 @@ with sizePlots:
 
     st.plotly_chart(figVolViolin, use_container_width=True)
 
-
-
-    fig = px.histogram(
-    st.session_state.filteredDF,
-    x="Volume_pixels",
-    color="condition",
-    nbins=10,
-    barmode="overlay",  # you can also try 'group'
-    opacity=0.7
-)
-
-    fig.update_layout(
-        title="Nuclear Volume by Species and Condition",
-        xaxis_title="Nuclear Volume (pixels)",
-        yaxis_title="Cell Count",
-        bargap=0.05
-    )
-
-    st.plotly_chart(fig, use_container_width=True)
    # --- Step 4: Build Altair density plot ---
     
     group_means = dataDF.groupby("condition")["Volume_pixels"].mean().to_dict()
@@ -364,14 +326,14 @@ with sizePlots:
         kde_chart = density.mark_area(
             opacity=0.5
         ).encode(
-            x=alt.X("volume:Q", title="Nuclear Volume (pixels)"),
+            x=alt.X("volume:Q", title="Volume (pixels)"),
             y=alt.Y("density:Q", title="Density"),
             color=alt.Color("condition:N", title="condition")  # condition coloring
         )
 
         # Display in Streamlit
         full_chart = (kde_chart + split_lines).properties(
-        title="KDE of Nuclear Volumes with Group Means",
+        title="KDE of Volumes with Group Means",
         width=600,
         height=400)
         
@@ -450,9 +412,9 @@ with imageTab:
         if current_index != st.session_state.img_index:
             st.session_state.img_index = current_index
 
-        imagePath = maxProjectionLoc.parent / selected_image / f"{{selected_image.replace('img_', '')}}.tif"
-        maskPath = maxProjectionLoc.parent / selected_image / f"{{selected_image.replace('img_', '')}}_CellposeMasks.tif"        
-        # print(f"image {{imagePath}} was read in with shape {{tmpImg.shape}}")
+        imagePath = dataLoc.parent / selected_image / f"{{selected_image.replace('img_', '')}}.tif"
+        maskPath = dataLoc.parent / selected_image / f"{{selected_image.replace('img_', '')}}_CellposeMasks.tif"        
+        
         tmpMask = tiff.imread(maskPath)
         
 
