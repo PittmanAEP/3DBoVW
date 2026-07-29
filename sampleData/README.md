@@ -64,3 +64,9 @@ Other parameters match the defaults in `Step2_Classification/user_inputs_classif
 ## Typical workflow (full pipeline)
 
 If you have raw microscopy volumes instead of pre-cropped cells, run Step 1 segmentation first and then Step 2 on that output — you do **not** need `--init-from-images` in that case.
+
+## Data Attribution
+
+The Pard3 sample images were acquired by Christophe Laumonnerie. If you use this data, please cite:
+
+> Laumonnerie, C., Shamambo, M., Stabley, D.R., *et al.* Siah2 antagonism of Pard3/JamC modulates Ntn1-Dcc signaling to regulate cerebellar granule neuron germinal zone exit. *Nat Commun* **16**, 355 (2025). [https://doi.org/10.1038/s41467-024-55400-w](https://doi.org/10.1038/s41467-024-55400-w)
