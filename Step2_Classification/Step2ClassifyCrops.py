@@ -139,6 +139,9 @@ def main():
         sampleNumber = len(list(chCellCropLocation.glob("*.tif")))
         runFromSavePoint = True
 
+    if runFromSavePoint:
+        genFct.apply_streamlit_excluded_crops(filePath)
+
     if userInputList.splitSmallAndLarge:
         genFct.sortLargeAndSmallNuclei(chCellCropLocation, filePath, saveFolder, userInputList)
 

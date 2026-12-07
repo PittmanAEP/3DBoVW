@@ -30,7 +30,7 @@
   "segmentationChannel": 1,
   "signalThreshold": 0.25,
   "singleChannel": false,
-  "tile_norm_blocksize": 100,
+  "tile_norm_blocksize": 256,
   "verboseMessages": true,
   "zAxis": 0
 }

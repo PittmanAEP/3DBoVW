@@ -30,8 +30,7 @@ def runCellposeSegmentation(filePath, userInputList, saveFolder):
             tmpFile = tmpHyperstack[userInputList.segmentationChannel,userInputList.cropStart:userInputList.cropEnd,:,:]
             tmpHyperstack = tmpHyperstack[:,userInputList.cropStart:userInputList.cropEnd,:,:]
             name = file.stem
-            adjustFolderName = saveFolder.joinpath("channelPositiveCrops")
-            adjustFolderName.mkdir(exist_ok = True)
+            # channelPositiveCrops is created once in sortCellCropsByChannelSignal
             
             
             imageSaveFolder = saveFolder.joinpath(f"img_{name}")
@@ -67,7 +66,7 @@ def runCellposeSegmentation(filePath, userInputList, saveFolder):
             minSize = userInputList.min_size
             zAxis = userInputList.z_axis
 
-            masks, flows, styles = model.eval(tmpFile, batch_size=32, 
+            masks, flows, styles = model.eval(tmpFile, batch_size=128, 
                                     flow_threshold=flow_threshold, cellprob_threshold=cellprob_threshold,
                                     do_3D=True, z_axis = zAxis,
                                     min_size = minSize,
@@ -120,34 +119,49 @@ def run_asinh_normalization(image):
 
 def cropOutCellsFromMask(maskImg, cellImg, buffer, imageName):
     import numpy as np
+    from scipy import ndimage
 
-    volumeList = [] #np.zeros((0, 2), dtype=object)
+    volumeList = []
 
     cropDictionary = {}
     maskDictionary = {}
-    maxValue = np.max(maskImg)
 
     if cellImg.ndim == 4 and cellImg.shape[-1] < 5:
-        cellImg = np.transpose(cellImg, (3,0,1,2))
+        cellImg = np.transpose(cellImg, (3, 0, 1, 2))
     if cellImg.ndim == 3:
         cellImg = cellImg[np.newaxis, ...]
 
-    for cropNumber in range(1, maxValue+1):
+    label_slices = ndimage.find_objects(maskImg)
+    if label_slices is None:
+        return cropDictionary, maskDictionary, np.nan
+
+    for cropNumber, slc in enumerate(label_slices, start=1):
+        if slc is None:
+            continue
+        zsl, ysl, xsl = slc
+        sub = maskImg[zsl, ysl, xsl]
+        if sub.size == 0:
+            continue
+        local_nz = np.nonzero(sub)
+        nonZeroList = (
+            local_nz[0] + zsl.start,
+            local_nz[1] + ysl.start,
+            local_nz[2] + xsl.start,
+        )
+        zLow, zHigh, yLow, yHigh, xLow, xHigh = addBufferToCrop(
+            nonZeroList, buffer, maskImg
+        )
         cellName = imageName + "_cell_crop_" + str(cropNumber)
-        cellCropMask = (maskImg == cropNumber).astype(np.uint8)
-        nonZeroList = np.nonzero(cellCropMask)
-        if (len(nonZeroList[0]) != 0):
-            zLow, zHigh, yLow, yHigh, xLow, xHigh = addBufferToCrop(nonZeroList, buffer, maskImg)
-            
-            cropDictionary[cellName] = cellImg[:,zLow:zHigh, yLow:yHigh, xLow:xHigh]
-            maskDictionary[cellName+"_CellposeMask"] = cellCropMask[zLow:zHigh, yLow:yHigh, xLow:xHigh] / cropNumber
-            ##save volume number
-            tmpCrop = cellCropMask[zLow:zHigh, yLow:yHigh, xLow:xHigh] 
-            volumeList.append(calcVolume(tmpCrop,1,1))
+        cropDictionary[cellName] = cellImg[
+            :, zLow:zHigh, yLow:yHigh, xLow:xHigh
+        ]
+        maskCrop = (maskImg[zLow:zHigh, yLow:yHigh, xLow:xHigh] == cropNumber).astype(
+            np.uint8
+        )
+        maskDictionary[cellName + "_CellposeMask"] = maskCrop
+        volumeList.append(calcVolume(maskCrop, 1, 1))
 
-    ##now that we've computed the volume for each crop let's get the average value
-    avgVolume = np.median(volumeList)
-
+    avgVolume = np.median(volumeList) if volumeList else np.nan
 
     return cropDictionary, maskDictionary, avgVolume
 
@@ -194,24 +208,28 @@ def addBufferToCrop(nonZero,buffer,origMasks):
 
 def addBoundingBox(cellPoseMaskFile, cropFolderLoc, buffer):
     import numpy as np
-    import re
+    from scipy import ndimage
+
     print("creating bounding box image now...")
     print(cropFolderLoc)
-    cropFiles = list(cropFolderLoc.glob("*.tif"))
-    boxImage = np.zeros(cellPoseMaskFile.shape)
 
-    maxValue = len(cropFiles)-1
-    for loc in range(0,maxValue):        
-        file = cropFiles[loc]
-        name = file.stem
-        maskNumber = re.split(r'_',name)[-1]
-        maskNumber = int(maskNumber)
-        
-        cellPoseCopy = np.copy(cellPoseMaskFile)
-        cellPoseCopy[cellPoseCopy != maskNumber] = 0
+    boxImage = np.zeros(cellPoseMaskFile.shape, dtype=cellPoseMaskFile.dtype)
+    label_slices = ndimage.find_objects(cellPoseMaskFile)
+    if label_slices is None:
+        return boxImage
 
-        nonZeroList = np.nonzero(cellPoseCopy)
-        boundingBox = addBufferToCrop(nonZeroList, buffer=buffer, origMasks=cellPoseCopy)
+    for maskNumber, slc in enumerate(label_slices, start=1):
+        if slc is None:
+            continue
+        zsl, ysl, xsl = slc
+        sub = cellPoseMaskFile[zsl, ysl, xsl]
+        local_nz = np.nonzero(sub)
+        nonZeroList = (
+            local_nz[0] + zsl.start,
+            local_nz[1] + ysl.start,
+            local_nz[2] + xsl.start,
+        )
+        boundingBox = addBufferToCrop(nonZeroList, buffer=buffer, origMasks=cellPoseMaskFile)
         boxImage = addOutlineCrop(boxImage, boundingBox, maskNumber)
 
     return boxImage
@@ -219,28 +237,18 @@ def addBoundingBox(cellPoseMaskFile, cropFolderLoc, buffer):
 
 def addOutlineCrop(boundingBoxImage, boundingBox, cellNumber):
     import numpy as np
-    boundingBoxImageUpdate = np.copy(boundingBoxImage)
-    zLow = boundingBox[0]
-    zHigh = boundingBox[1]
-    yLow = boundingBox[2]
-    yHigh = boundingBox[3]
-    xLow = boundingBox[4]
-    xHigh = boundingBox[5]
-    ##go through every z slice
-    for slice in range(zLow, zHigh):
-        ##start at y min/max and add number to all x values
-        for xStep in range(xLow, xHigh):
-            boundingBoxImageUpdate[slice][yLow][xStep] = cellNumber
-            if yHigh == boundingBoxImage.shape[1]:
-                boundingBoxImageUpdate[slice][yHigh-1][xStep] = cellNumber
-            else:
-                boundingBoxImageUpdate[slice][yHigh][xStep] = cellNumber
-        for yStep in range(yLow, yHigh):
-            boundingBoxImageUpdate[slice][yStep][xLow] = cellNumber
-            if xHigh == boundingBoxImage.shape[2]:
-                boundingBoxImageUpdate[slice][yStep][xHigh-1] = cellNumber
-            else:
-                boundingBoxImageUpdate[slice][yStep][xHigh] = cellNumber
+
+    boundingBoxImageUpdate = boundingBoxImage  # draw in place; caller passes a fresh array
+    zLow, zHigh, yLow, yHigh, xLow, xHigh = boundingBox
+    y_top = yHigh - 1 if yHigh == boundingBoxImage.shape[1] else yHigh
+    x_right = xHigh - 1 if xHigh == boundingBoxImage.shape[2] else xHigh
+
+    for z in range(zLow, zHigh):
+        sl = boundingBoxImageUpdate[z]
+        sl[yLow, xLow:xHigh] = cellNumber
+        sl[y_top, xLow:xHigh] = cellNumber
+        sl[yLow:yHigh, xLow] = cellNumber
+        sl[yLow:yHigh, x_right] = cellNumber
     return boundingBoxImageUpdate
 
 

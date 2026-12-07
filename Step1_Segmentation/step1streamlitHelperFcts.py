@@ -246,7 +246,7 @@ This app helps you **review 3D segmentation results**, compare **volumes** acros
 - Toggle **Show cellpose mask** to overlay segment labels on the max projection or a single Z-slice (**Choose View Mode**).
 - **Overlay colors:** **blue** masks are crops that appear in the analysis (matching hyperstack files under `allch_positiveCells`). **red** masks are excluded (e.g. you removed them) or have no matching crop file.
 - **Click the overlaid image** to select a cell ID. The **right column** shows that crop's Z-stack viewer (optional Cellpose overlay on the crop).
-- **Remove crop from dataset** adds that crop to the **excluded list** (session memory), colors it red on the whole-image view, and removes it from tables driven by `dataDF` for this session. It does **not** delete files on disk.
+- **Remove crop from dataset** adds that crop to the **excluded list** (session memory), colors it red on the whole-image view, and removes it from tables driven by `dataDF` for this session. Files remain in `allch_positiveCells` until you run Step 2.
 
 ---
 
@@ -254,7 +254,7 @@ This app helps you **review 3D segmentation results**, compare **volumes** acros
 
 - The sidebar shows a **single crop** corresponding to the app's **default spreadsheet selection** (`selected_image` / channel / Z / optional Cellpose overlay) and reports **average intensity inside the mask** for the chosen channel.
 - **User excluded crops** lists every crop you marked with **Remove crop from dataset**, sorted by name.
-- **Save excluded list to txt** writes `excluded_crops.txt` in the **metadata parent folder** (one hyperstack stem per line). Use that list to exclude the same crops in later pipelines. Until you save, excluded crops exist only in this browser session.
+- **Save excluded list to txt** writes `excluded_crops.txt` in the **metadata parent folder** (one hyperstack stem per line). When you run Step 2 classification, the pipeline reads this file and moves those crops (and their associated mask/channel files) from `allch_positiveCells` into `allch_positiveCells_excluded`. Until you save, excluded crops exist only in this browser session.
 
 ---
 

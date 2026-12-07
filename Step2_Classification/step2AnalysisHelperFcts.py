@@ -532,6 +532,20 @@ def linearRegressMultiClasses(allImgDictionary, savePath, userInputList, tfidfOb
 
 
 
+def save_roc_curve_data(fpr, tpr, thresholds, out_path):
+    """Save ROC coordinates and thresholds for reuse in comparison plots."""
+    import numpy as np
+    import pandas as pd
+
+    roc_data = pd.DataFrame({
+        "FPR": np.asarray(fpr, dtype=float),
+        "TPR": np.asarray(tpr, dtype=float),
+        "threshold": np.asarray(thresholds, dtype=float),
+    })
+    roc_data.to_csv(out_path, index=False)
+    return out_path
+
+
 def save_binary_roc_oof(y_true, proba_oof, classes, out_path, dpi=300):
     """
     Save a standard binary ROC curve using out-of-fold probabilities.
@@ -539,6 +553,7 @@ def save_binary_roc_oof(y_true, proba_oof, classes, out_path, dpi=300):
     - proba_oof: shape (N, 2) aligned to `classes`
     - classes: array-like of the two class ids in the same order as proba_oof columns
     """
+    from pathlib import Path
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
@@ -557,7 +572,9 @@ def save_binary_roc_oof(y_true, proba_oof, classes, out_path, dpi=300):
     p = proba_oof[:, pos_col]
 
     auc_val = float(roc_auc_score(y_bin, p))
-    fpr, tpr, _ = roc_curve(y_bin, p)
+    fpr, tpr, thresholds = roc_curve(y_bin, p)
+    roc_data_path = Path(out_path).with_name("roc_curve_data.csv")
+    save_roc_curve_data(fpr, tpr, thresholds, roc_data_path)
 
     fig, ax = plt.subplots(figsize=(6, 6))
     ax.plot(fpr, tpr, label=f"AUC={auc_val:.3f}")
@@ -570,7 +587,11 @@ def save_binary_roc_oof(y_true, proba_oof, classes, out_path, dpi=300):
     fig.savefig(out_path, dpi=dpi)
     plt.close(fig)
 
-    return {"auc_oof": auc_val, "positive_class_id": int(pos_id)}
+    return {
+        "auc_oof": auc_val,
+        "positive_class_id": int(pos_id),
+        "roc_curve_data_file": roc_data_path.name,
+    }
 
 
 def make_tfidf_heatmap_for_image_multi_classes(
@@ -1253,9 +1274,9 @@ def runHaralickMultiClasses(allImagesCellFeatureDict, saveFolder, userInputList)
         har_maps_by_image[imageName] = har_maps
     
     ##--Build plots to show difference between conditions ---###
-    har_df = build_haralick_image_summary(allImagesCellFeatureDict)
+    har_df = build_haralick_image_summary(allImagesCellFeatureDict, userInputList)
     har_df.to_excel(saveFolder / "dataframes" / f"haralickFeaturesInfo_{attnThreshold}.xlsx")
-    plot_haralick_violin_combined(har_df, saveFolder, attnThreshold)
+    plot_haralick_violin_combined(har_df, saveFolder, attnThreshold, userInputList.classNames)
     haralickFeatureList = [(0,"Angular second moment (ASM / “energy”)"),(1,"Contrast"),(2,"Correlation"),(3,"Sum of squares (variance)"),(4,"Inverse difference moment (homogeneity)"),(5,"Sum average"),(6,"Sum variance"),(7,"Sum entropy"),(8,"Entropy"),(9, "Difference variance"),(10,"Difference entropy"),(11,"Information measure of correlation 1"),(12,"Information measure of correlation 2")]
     for featureIndex, featureName in haralickFeatureList:
         plot_haralick_feature_kde_multiClass(allImagesCellFeatureDict, saveFolder, feature_idx=featureIndex, feature_name=featureName,  classNames=userInputList.classNames, classPatterns= userInputList.classPatterns, min_patches_for_kde=2, kde_points=512)
@@ -1339,7 +1360,7 @@ def haralick_3d_mahotas(imagePatch, distance=1,
     return feats
 
 
-def build_haralick_image_summary(allImageDictionary):
+def build_haralick_image_summary(allImageDictionary, userInputList):
     """
     Returns a DataFrame with one row per (image, feature_idx):
       columns: image_name, condition, feature_idx, feature_sum, n_patches
@@ -1354,7 +1375,7 @@ def build_haralick_image_summary(allImageDictionary):
     for imageName, imageData in allImageDictionary.items():
         # print(f"summarizing now: {imageName}")
         allCount += 1
-        condition = "control" if "control" in imageName.lower() else "lof"
+        condition = userInputList.get_group_name(imageName) or "unknown"
 
         feat_list = imageData.get("haralickFeatures", None)
         if feat_list is None or len(feat_list) == 0:
@@ -1451,23 +1472,22 @@ def plot_haralick_violin(har_df, saveFolder, conditionStr):
 
 
 
-def plot_haralick_violin_combined(har_df, saveFolder, threshold):
+def plot_haralick_violin_combined(har_df, saveFolder, threshold, classNames):
     """
-    Combined violin plot for control vs LOF.
+    Combined violin plot for all classes defined in classNames.
 
     x-axis: Haralick feature index
     y-axis: mean Haralick value across high-attention patches (per image)
-    Two violins per feature: control (left) and lof (right).
+    One violin per class per feature, evenly spaced.
     """
     import numpy as np
     import matplotlib.pyplot as plt
     from matplotlib.patches import Patch
 
-    # Only keep the two conditions we care about
-    conditions = ["control", "lof"]
-    df = har_df[har_df["condition"].isin(conditions)].copy()
+    # condition column was written using get_group_name, which preserves classNames casing
+    df = har_df[har_df["condition"].isin(classNames)].copy()
     if df.empty:
-        print("No control/lof rows found in Haralick summary.")
+        print(f"No rows matching classNames {classNames} found in Haralick summary.")
         return
 
     feature_ids = sorted(df["feature_idx"].unique())
@@ -1475,77 +1495,53 @@ def plot_haralick_violin_combined(har_df, saveFolder, threshold):
         print("No feature indices found in Haralick summary.")
         return
 
-    # Build data per feature & condition
-    data_control = [
-        df.loc[(df["condition"] == "control") &
-               (df["feature_idx"] == f_idx), "feature_avg"].values
-        for f_idx in feature_ids
-    ]
-    data_lof = [
-        df.loc[(df["condition"] == "lof") &
-               (df["feature_idx"] == f_idx), "feature_avg"].values
-        for f_idx in feature_ids
-    ]
-
-    # Base positions: one x per feature
+    n_classes = len(classNames)
+    colors = ["tab:blue", "tab:orange", "tab:green", "tab:red", "tab:purple",
+              "tab:brown", "tab:pink", "tab:gray", "tab:olive", "tab:cyan"]
     base_x = np.array(feature_ids, dtype=float)
-    offset = 0.15  # half-spacing between control & lof violins
-
-    pos_control = base_x - offset
-    pos_lof     = base_x + offset
+    # spread violins symmetrically around each feature position
+    total_width = 0.6
+    offsets = np.linspace(-total_width / 2, total_width / 2, n_classes)
 
     fig, ax = plt.subplots(figsize=(10, 5))
+    legend_patches = []
 
-    # Control violins
-    v_control = ax.violinplot(
-        data_control,
-        positions=pos_control,
-        showmeans=True,
-        showextrema=False,
-        showmedians=False,
-    )
-    for body in v_control["bodies"]: # type: ignore
-        body.set_facecolor("tab:blue")
-        body.set_edgecolor("black")
-        body.set_alpha(0.6)
-    if "cmeans" in v_control:
-        v_control["cmeans"].set_color("black")
+    for ci, cls_name in enumerate(classNames):
+        color = colors[ci % len(colors)]
+        data_cls = [
+            df.loc[(df["condition"] == cls_name) &
+                   (df["feature_idx"] == f_idx), "feature_avg"].values
+            for f_idx in feature_ids
+        ]
+        v = ax.violinplot(
+            data_cls,
+            positions=base_x + offsets[ci],
+            showmeans=True,
+            showextrema=False,
+            showmedians=False,
+        )
+        for body in v["bodies"]:  # type: ignore
+            body.set_facecolor(color)
+            body.set_edgecolor("black")
+            body.set_alpha(0.6)
+        if "cmeans" in v:
+            v["cmeans"].set_color("black")
+        legend_patches.append(Patch(facecolor=color, edgecolor="black", alpha=0.6, label=cls_name))
 
-    # LOF violins
-    v_lof = ax.violinplot(
-        data_lof,
-        positions=pos_lof,
-        showmeans=True,
-        showextrema=False,
-        showmedians=False,
-    )
-    for body in v_lof["bodies"]: # type: ignore
-        body.set_facecolor("tab:orange")
-        body.set_edgecolor("black")
-        body.set_alpha(0.6)
-    if "cmeans" in v_lof:
-        v_lof["cmeans"].set_color("black")
-
-    # Axes / ticks / labels
+    class_label = " vs ".join(classNames)
     ax.set_xlabel("Haralick feature index")
     ax.set_ylabel("Mean across high-attention patches (per image)")
-    ax.set_title(f"Haralick feature distributions: control vs LOF, attention threshold: {threshold}")
-
+    ax.set_title(f"Haralick feature distributions: {class_label}, attention threshold: {threshold}")
     ax.set_xticks(base_x)
     ax.set_xticklabels([str(i) for i in feature_ids], rotation=45)
-
-    # Legend
-    legend_patches = [
-        Patch(facecolor="tab:blue",  edgecolor="black", alpha=0.6, label="control"),
-        Patch(facecolor="tab:orange", edgecolor="black", alpha=0.6, label="lof"),
-    ]
     ax.legend(handles=legend_patches, title="Condition", loc="best")
 
     fig.tight_layout()
 
     out_dir = saveFolder / "outputGraphs"
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"haralick_violin_control_vs_lof_{threshold}threshold.png"
+    safe_label = "_vs_".join(classNames)
+    out_path = out_dir / f"haralick_violin_{safe_label}_{threshold}threshold.png"
     fig.savefig(out_path, dpi=300)
     plt.close(fig)
 
@@ -2756,7 +2752,6 @@ def compareAttentionIntensity(userInputList, saveFolder):
     import numpy as np
     import pandas as pd
     import plotly.io as pio
-    chrome_path = pio.get_chrome() # pyright: ignore[reportAttributeAccessIssue]
     import matplotlib.pyplot as plt
     import matplotlib.colors as mcolors
    
@@ -2780,14 +2775,18 @@ def compareAttentionIntensity(userInputList, saveFolder):
     intRange = (0,1)
     # accumulator for combined histogram
     H_class = {
-        "control": np.zeros((intBins, attnBins), dtype=np.float64),
-        "lof":     np.zeros((intBins, attnBins), dtype=np.float64),
+        className: np.zeros((intBins, attnBins), dtype=np.float64)
+        for className in userInputList.classNames
     }
 
     for heatmapName in refinedNames:
         tmpAttentionMap = imread(heatmapName)
         tmpImgName = heatmapName.stem.rsplit("_attn_")[0] + ".tif"
-        label = "control" if "control" in tmpImgName.lower() else "lof"
+        label = userInputList.get_group_name(heatmapName.stem.rsplit("_attn_")[0])
+        if label is None:
+            print(f"[WARN] compareAttentionIntensity: no classPatterns match for '{tmpImgName}' "
+                  f"(classNames={userInputList.classNames}). Skipping.")
+            continue
         tmpImg = imread(chCropFolder / tmpImgName)
         low, high = np.percentile(tmpImg, (5, 95))
         tmpNormImage = np.clip((tmpImg - low) / (high - low), 0, 1)

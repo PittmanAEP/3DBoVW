@@ -214,70 +214,79 @@ def sortCellCropsByChannelSignal(userInputList, saveFolder):
             parts = [f"ch{i}: {whole_img_bg[i]}" for i in range(nChannel)]
             print("  whole image bg " + ", ".join(parts))
 
+        crop_path_by_id = {}
+        for p in tmpCropFolderLoc.glob(f"{imgNameOnly}_cell_crop_*.tif"):
+            suffix = p.stem.rsplit("_cell_crop_", 1)[-1]
+            if suffix.isdigit():
+                crop_path_by_id[int(suffix)] = p
+
+        labels_in_mask = set(np.unique(tmpMask).tolist()) - {0}
         numCellID = int(np.max(tmpMask))
         with alive_bar(numCellID) as bar:
             for cellID in range(1, numCellID + 1):
-                cellIDExistsBool = len(list(tmpCropFolderLoc.glob(f"*_cell_crop_{cellID}.tif"))) > 0
-                if cellID in tmpMask and cellIDExistsBool:
-                    tmpCellCrop = imread(
-                        list(tmpCropFolderLoc.glob(f"{imgNameOnly}_cell_crop_{cellID}.tif"))[0]
-                    )
-                    if tmpCellCrop.ndim == 3:
-                        tmpCellCrop = tmpCellCrop[np.newaxis, ...]
-                    tmpMaskPath = next(
-                        tmpCellposeMaskFolder.glob(f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif")
-                    )
-                    tmpMaskCrop = imread(tmpMaskPath)
+                crop_path = crop_path_by_id.get(cellID)
+                if crop_path is None or cellID not in labels_in_mask:
+                    bar()
+                    continue
+                tmpCellCrop = imread(crop_path)
+                if tmpCellCrop.ndim == 3:
+                    tmpCellCrop = tmpCellCrop[np.newaxis, ...]
+                tmpMaskPath = tmpCellposeMaskFolder / (
+                    f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif"
+                )
+                if not tmpMaskPath.is_file():
+                    bar()
+                    continue
+                tmpMaskCrop = imread(tmpMaskPath)
 
-                    avg = np.full(nChannel, np.nan, dtype=np.float64)
-                    for c in range(nChannel):
-                        tmpImg = np.copy(tmpCellCrop[c, :, :, :])
-                        tmpImg[tmpMaskCrop == 0] = 0
-                        inside = tmpImg[tmpImg > 0]
-                        if inside.size > 0:
-                            avg[c] = np.mean(inside)
+                avg = np.full(nChannel, dtype=np.float64, fill_value=np.nan)
+                inside_mask = tmpMaskCrop > 0
+                for c in range(nChannel):
+                    inside = tmpCellCrop[c][inside_mask]
+                    if inside.size > 0:
+                        avg[c] = np.mean(inside)
 
-                    for c in range(nChannel):
-                        if c == seg_ch:
-                            continue
-                        if passes_intensity_threshold(avg[c], whole_img_bg[c]):
-                            fpos = channel_positive_folder(c)
-                            imsave(
-                                fpos.joinpath(f"{imgNameOnly}_cell_crop_{cellID}_hyperstack.tif"),
-                                tmpCellCrop,
-                            )
-                            imsave(
-                                fpos.joinpath(f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif"),
-                                tmpMaskCrop,
-                            )
-
-                    all_required = all(
-                        passes_intensity_threshold(avg[c], whole_img_bg[c]) for c in channels_required
-                    )
-
-                    if all_required:
-                        tmpCropName = f"{imgNameOnly}_cell_crop_{cellID}"
-                        row = {"baseName": tmpCropName}
-                        for c in range(nChannel):
-                            bg = float(whole_img_bg[c])
-                            a = float(avg[c])
-                            row[f"wholeImgCh{c}"] = int(whole_img_bg[c])
-                            row[f"cellCropCh{c}"] = a if not np.isnan(a) else np.nan
-                            row[f"ch{c}SNR"] = (a / bg) if (bg != 0 and not np.isnan(a)) else np.nan
-                        intensityResults.append(row)
-
+                for c in range(nChannel):
+                    if c == seg_ch:
+                        continue
+                    if passes_intensity_threshold(avg[c], whole_img_bg[c]):
+                        fpos = channel_positive_folder(c)
                         imsave(
-                            folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_hyperstack.tif",
+                            fpos.joinpath(f"{imgNameOnly}_cell_crop_{cellID}_hyperstack.tif"),
                             tmpCellCrop,
                         )
                         imsave(
-                            folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_ch0.tif",
-                            tmpCellCrop[0, :, :, :],
-                        )
-                        imsave(
-                            folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif",
+                            fpos.joinpath(f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif"),
                             tmpMaskCrop,
                         )
+
+                all_required = all(
+                    passes_intensity_threshold(avg[c], whole_img_bg[c]) for c in channels_required
+                )
+
+                if all_required:
+                    tmpCropName = f"{imgNameOnly}_cell_crop_{cellID}"
+                    row = {"baseName": tmpCropName}
+                    for c in range(nChannel):
+                        bg = float(whole_img_bg[c])
+                        a = float(avg[c])
+                        row[f"wholeImgCh{c}"] = int(whole_img_bg[c])
+                        row[f"cellCropCh{c}"] = a if not np.isnan(a) else np.nan
+                        row[f"ch{c}SNR"] = (a / bg) if (bg != 0 and not np.isnan(a)) else np.nan
+                    intensityResults.append(row)
+
+                    imsave(
+                        folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_hyperstack.tif",
+                        tmpCellCrop,
+                    )
+                    imsave(
+                        folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_ch0.tif",
+                        tmpCellCrop[0, :, :, :],
+                    )
+                    imsave(
+                        folderLocAllChPositive / f"{imgNameOnly}_cell_crop_{cellID}_CellposeMask.tif",
+                        tmpMaskCrop,
+                    )
 
                 bar()
 

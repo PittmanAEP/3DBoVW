@@ -381,6 +381,70 @@ def generateCodebookAllFiles(filePath,userInputList,saveFolder,outputResults):
 
 
 
+def apply_streamlit_excluded_crops(filePath) -> int:
+    """
+    Move crops listed in excluded_crops.txt (from Step 1 Streamlit review) out of
+    allch_positiveCells so they are not used in Step 2 classification.
+
+    Each line is a hyperstack stem, e.g. myImage_cell_crop_3_hyperstack (no .tif).
+    Associated ch/mask files sharing that prefix are moved together.
+    """
+    import shutil
+    from pathlib import Path
+
+    filePath = Path(filePath)
+    exclude_file = filePath / "excluded_crops.txt"
+    all_ch = filePath / "allch_positiveCells"
+    if not exclude_file.is_file():
+        return 0
+    if not all_ch.is_dir():
+        print(f"[WARN] excluded_crops.txt present but missing folder: {all_ch}")
+        return 0
+
+    dest = filePath / "allch_positiveCells_excluded"
+    dest.mkdir(parents=True, exist_ok=True)
+
+    lines = [
+        ln.strip()
+        for ln in exclude_file.read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    moved = 0
+    seen_prefixes: set[str] = set()
+
+    for line in lines:
+        stem = line[:-4] if line.lower().endswith(".tif") else line
+        if stem.endswith("_hyperstack"):
+            prefix = stem[: -len("_hyperstack")]
+        else:
+            prefix = stem
+
+        if prefix in seen_prefixes:
+            continue
+        seen_prefixes.add(prefix)
+
+        matches = sorted(all_ch.glob(f"{prefix}*"))
+        if not matches:
+            print(f"[WARN] excluded_crops.txt entry not found in allch_positiveCells: {line!r}")
+            continue
+        for src in matches:
+            if not src.is_file():
+                continue
+            target = dest / src.name
+            if target.exists():
+                print(f"[WARN] skip move (already excluded): {src.name}")
+                continue
+            shutil.move(str(src), str(target))
+            moved += 1
+
+    if lines:
+        print(
+            f"Applied excluded_crops.txt: {len(lines)} list entries, "
+            f"moved {moved} file(s) to {dest}"
+        )
+    return moved
+
+
 def compileChCellCrops(filePath,userInputList, saveFolder):
     from skimage.io import imread, imsave
     import warnings 
@@ -389,6 +453,8 @@ def compileChCellCrops(filePath,userInputList, saveFolder):
     warnings.filterwarnings("ignore", category=UserWarning, message=".*low contrast image*")
 
     print("moving files to new folders")
+    apply_streamlit_excluded_crops(filePath)
+
     dataFrameFolder = saveFolder.joinpath("dataframes")
     dataFrameFolder.mkdir(parents = True, exist_ok = True)
     ch2CropFolder = saveFolder / f"ch{userInputList.chToClassify}Crops"
